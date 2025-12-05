@@ -16,6 +16,6 @@ terrain_analysis_node:
     map_frame: "map"
     pointcloud_topic: "/cloud_pcd"  # Same as map_converter
 
-    # Output settings
-    output_directory: "/Users/nyanziba/hobby/texnitis/texnitis-template/cub/cub-mapping/src/cub_mapping/maps"
+    # Output settings (relative paths resolve to <share>/cub_mapping/maps)
+    output_directory: "maps"
     auto_generate: true        # Auto-generate map when PCD is received

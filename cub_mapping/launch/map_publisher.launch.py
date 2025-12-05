@@ -11,13 +11,13 @@ def generate_launch_description():
 
     map_file_arg = DeclareLaunchArgument(
         'map_file',
-        default_value='/home/cub/maps/furo_kakunin/map.yaml',
+        default_value='/Users/nyanziba/hobby/navigation/TsukubaChallenge/cub/cub_humble/cub_mapping/maps/map.yaml',
         description='Path to 2D map YAML file for nav2 map_server (empty = no map)'
     )
 
     pcd_file_arg = DeclareLaunchArgument(
         'pcd_file',
-        default_value='/home/cub/maps/map_tc25_gnss_0_3.pcd',
+        default_value='/Users/nyanziba/hobby/navigation/TsukubaChallenge/cub/cub_humble/cub_mapping/pcd/map_tc25_gnss-subsample.pcd',
         description='Optional: Path to PCD file for 3D visualization'
     )
 

@@ -105,6 +105,10 @@ private:
   int getGridIndex(int grid_x, int grid_y) const;
   bool isInBounds(int grid_x, int grid_y) const;
   void getGridCoords(double x, double y, int & grid_x, int & grid_y) const;
+  std::string resolveOutputDirectory(const std::string & configured_path) const;
+  std::string expandUserPath(const std::string & path) const;
+  std::string packageShareDirectory() const;
+  std::string defaultMapsDirectory() const;
 };
 
 }  // namespace cub_mapping

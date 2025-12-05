@@ -30,6 +30,8 @@ find_package(pluginlib REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(pcl_ros REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
+find_package(ament_index_cpp REQUIRED)
 
 # Qt5 (required for RViz plugins)
 find_package(Qt5 REQUIRED COMPONENTS Widgets)
@@ -103,6 +105,7 @@ ament_target_dependencies(${PROJECT_NAME}_plugin
 
 target_link_libraries(${PROJECT_NAME}_plugin
   Qt5::Widgets
+  Python3::Python
 )
 
 # Ensure service interface is available
@@ -138,6 +141,7 @@ target_link_libraries(map_converter_node
   ${PCL_LIBRARIES}
   ${OpenCV_LIBS}
   "${cpp_typesupport_target}"
+  Python3::Python
 )
 
 # Terrain Analysis Node
@@ -161,11 +165,13 @@ ament_target_dependencies(terrain_analysis_node
   geometry_msgs
   pcl_conversions
   pcl_ros
+  ament_index_cpp
 )
 
 target_link_libraries(terrain_analysis_node
   ${PCL_LIBRARIES}
   ${OpenCV_LIBS}
+  Python3::Python
 )
 
 # Waypoint Manager Node
@@ -189,6 +195,7 @@ ament_target_dependencies(waypoint_manager_node
 target_link_libraries(waypoint_manager_node
   yaml-cpp
   "${cpp_typesupport_target}"
+  Python3::Python
 )
 
 # Install node executables
