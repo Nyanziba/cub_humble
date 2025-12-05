@@ -5,12 +5,17 @@ terrain_analysis_node:
 
     # Obstacle detection height thresholds (relative to ground)
     obstacle_height_min: 0.15  # Minimum height above ground to be considered obstacle (m)
-    obstacle_height_max: 1.0   # Maximum height above ground to be considered obstacle (m)
-    ground_clearance: 0.1      # Height tolerance for ground detection (m)
+    obstacle_height_max: 1.5   # Maximum height above ground to be considered obstacle (m)
+    ground_clearance: 0.3     # Height tolerance for ground detection (m)
 
     # Ground estimation parameters
-    quantile_z: 0.25           # Quantile for ground estimation (0.0-1.0, lower = more conservative)
+    quantile_z: 0.15           # Quantile for ground estimation (0.0-1.0, lower = more conservative)
     min_points_per_cell: 3     # Minimum points in cell to determine status
+
+    # Slope-based hazard detection
+    enable_slope_filter: true
+    slope_window_size: 3       # Neighborhood size in cells (3 or 5)
+    slope_angle_limit_deg: 12.0  # Maximum traversable slope angle (degrees)
 
     # Frame and topic settings
     map_frame: "map"

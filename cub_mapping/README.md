@@ -380,6 +380,7 @@ TerrainAnalysisノードは、PCDファイルから読み込んだ3D点群デー
 
 - **自動地面検出**: 分位点法により各セルの地面高さを自動推定
 - **障害物検出**: 地面からの相対高さで障害物を判定
+- **傾斜フィルタ**: 近傍3×3/5×5セルの勾配をチェックし、閾値以上は段差・土手として障害物扱い
 - **点群分類**: 地面点群と障害物点群を分離して可視化
 - **Nav2互換**: 生成されたマップはnav2でそのまま使用可能
 
@@ -458,6 +459,11 @@ terrain_analysis_node:
     quantile_z: 0.25           # 地面推定の分位点（0.0-1.0）
     min_points_per_cell: 3     # セルの状態判定に必要な最小点数
 
+    # 傾斜フィルタ
+    enable_slope_filter: true
+    slope_window_size: 3       # 近傍サイズ（3 or 5セル）
+    slope_angle_limit_deg: 12.0  # ロボットが走破可能な最大勾配（度）
+
     # フレーム・トピック設定
     map_frame: "map"
     pointcloud_topic: "/cloud_pcd"
@@ -477,6 +483,9 @@ terrain_analysis_node:
 | `ground_clearance` | double | 0.1 | 地面判定の許容誤差（m） |
 | `quantile_z` | double | 0.25 | 地面推定の分位点。小さいほど保守的 |
 | `min_points_per_cell` | int | 3 | セル判定に必要な最小点数 |
+| `enable_slope_filter` | bool | true | 3×3/5×5勾配チェックによる急斜面フィルタを有効化 |
+| `slope_window_size` | int | 3 | 勾配を計算する近傍サイズ（3 または 5 セル） |
+| `slope_angle_limit_deg` | double | 12.0 | 許容最大勾配（度）。これを超えるセルは障害物扱い |
 | `map_frame` | string | "map" | 固定フレームID |
 | `pointcloud_topic` | string | "/cloud_pcd" | 購読する点群トピック |
 | `output_directory` | string | "/tmp/terrain_maps" | 地図保存先ディレクトリ |

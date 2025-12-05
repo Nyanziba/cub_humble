@@ -13,6 +13,7 @@
 #include <fstream>
 #include <filesystem>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <sys/stat.h>
 
@@ -77,10 +78,21 @@ void TerrainAnalysis::loadParameters()
 {
   resolution_ = this->declare_parameter<double>("resolution", 0.2);
   obstacle_height_min_ = this->declare_parameter<double>("obstacle_height_min", 0.15);
-  obstacle_height_max_ = this->declare_parameter<double>("obstacle_height_max", 2.0);
+  obstacle_height_max_ = this->declare_parameter<double>("obstacle_height_max", 1.5);
   ground_clearance_ = this->declare_parameter<double>("ground_clearance", 0.1);
   quantile_z_ = this->declare_parameter<double>("quantile_z", 0.25);
   min_points_per_cell_ = this->declare_parameter<int>("min_points_per_cell", 3);
+  enable_slope_filter_ = this->declare_parameter<bool>("enable_slope_filter", true);
+  slope_window_size_ = this->declare_parameter<int>("slope_window_size", 3);
+  if (slope_window_size_ < 3) {
+    slope_window_size_ = 3;
+  }
+  if (slope_window_size_ % 2 == 0) {
+    slope_window_size_ += 1;
+  }
+  slope_window_size_ = std::min(5, slope_window_size_);
+  slope_angle_limit_deg_ = this->declare_parameter<double>("slope_angle_limit_deg", 12.0);
+  slope_angle_limit_deg_ = std::clamp(slope_angle_limit_deg_, 0.1, 85.0);
   map_frame_ = this->declare_parameter<std::string>("map_frame", "map");
   pointcloud_topic_ = this->declare_parameter<std::string>("pointcloud_topic", "/cloud_pcd_mapping");
   output_directory_ = this->declare_parameter<std::string>("output_directory", "maps");
@@ -188,6 +200,9 @@ void TerrainAnalysis::processFullPointCloud()
   // Estimate ground elevation for each cell
   estimateGroundElevation();
 
+  // Identify steep slopes as obstacles
+  analyzeSlopeHazards();
+
   // Generate occupancy grid
   generateOccupancyGrid();
 
@@ -219,6 +234,7 @@ void TerrainAnalysis::initializeGrids()
   cell_heights_.resize(num_cells);
   ground_elevation_.clear();
   ground_elevation_.resize(num_cells, std::numeric_limits<float>::quiet_NaN());
+  slope_hazard_cells_.assign(num_cells, 0);
 
   // Initialize occupancy grid message
   occupancy_grid_.header.frame_id = map_frame_;
@@ -297,6 +313,66 @@ void TerrainAnalysis::estimateGroundElevation()
   ground_elevation_ = filled_elevation;
 }
 
+void TerrainAnalysis::analyzeSlopeHazards()
+{
+  if (!enable_slope_filter_) {
+    std::fill(slope_hazard_cells_.begin(), slope_hazard_cells_.end(), 0);
+    return;
+  }
+
+  std::fill(slope_hazard_cells_.begin(), slope_hazard_cells_.end(), 0);
+
+  const int radius = std::max(1, slope_window_size_ / 2);
+  constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+
+  for (int y = 0; y < grid_height_; ++y) {
+    for (int x = 0; x < grid_width_; ++x) {
+      int idx = getGridIndex(x, y);
+      float center_elev = ground_elevation_[idx];
+      if (std::isnan(center_elev)) {
+        continue;
+      }
+
+      bool hazard = false;
+      for (int dy = -radius; dy <= radius && !hazard; ++dy) {
+        for (int dx = -radius; dx <= radius; ++dx) {
+          if (dx == 0 && dy == 0) {
+            continue;
+          }
+          int nx = x + dx;
+          int ny = y + dy;
+          if (!isInBounds(nx, ny)) {
+            continue;
+          }
+          int neighbor_idx = getGridIndex(nx, ny);
+          float neighbor_elev = ground_elevation_[neighbor_idx];
+          if (std::isnan(neighbor_elev)) {
+            continue;
+          }
+
+          double horizontal_distance = std::hypot(
+            static_cast<double>(dx) * resolution_,
+            static_cast<double>(dy) * resolution_);
+          if (horizontal_distance < 1e-6) {
+            continue;
+          }
+
+          double slope_deg = std::atan2(
+            std::abs(static_cast<double>(neighbor_elev - center_elev)),
+            horizontal_distance) * kRadToDeg;
+
+          if (slope_deg >= slope_angle_limit_deg_) {
+            hazard = true;
+            break;
+          }
+        }
+      }
+
+      slope_hazard_cells_[idx] = hazard ? 1 : 0;
+    }
+  }
+}
+
 void TerrainAnalysis::generateOccupancyGrid()
 {
   ground_cloud_->clear();
@@ -342,6 +418,27 @@ void TerrainAnalysis::generateOccupancyGrid()
     if (cell_heights_[i].size() >= static_cast<size_t>(min_points_per_cell_)) {
       if (occupancy_grid_.data[i] == -1) {
         occupancy_grid_.data[i] = 0;  // Free if no obstacles detected
+      }
+    }
+  }
+
+  // Apply slope hazard classification as additional obstacles
+  if (enable_slope_filter_) {
+    for (int y = 0; y < grid_height_; ++y) {
+      for (int x = 0; x < grid_width_; ++x) {
+        int idx = getGridIndex(x, y);
+        if (!slope_hazard_cells_.empty() && slope_hazard_cells_[idx]) {
+          occupancy_grid_.data[idx] = 100;
+
+          // Add representative point for visualization
+          if (!std::isnan(ground_elevation_[idx])) {
+            pcl::PointXYZ slope_point;
+            slope_point.x = origin_x_ + (x + 0.5) * resolution_;
+            slope_point.y = origin_y_ + (y + 0.5) * resolution_;
+            slope_point.z = ground_elevation_[idx];
+            obstacle_cloud_->push_back(slope_point);
+          }
+        }
       }
     }
   }

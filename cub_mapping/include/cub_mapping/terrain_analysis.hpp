@@ -6,6 +6,7 @@
 #ifndef CUB_MAPPING__TERRAIN_ANALYSIS_HPP_
 #define CUB_MAPPING__TERRAIN_ANALYSIS_HPP_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -53,6 +54,7 @@ private:
   void processFullPointCloud();
   void initializeGrids();
   void estimateGroundElevation();
+  void analyzeSlopeHazards();
   void generateOccupancyGrid();
   void publishResults();
   bool saveMapToFile(const std::string & filename);
@@ -76,6 +78,9 @@ private:
   double ground_clearance_;     // Height tolerance for ground detection (m)
   double quantile_z_;           // Quantile for ground estimation (0.0-1.0)
   int min_points_per_cell_;     // Minimum points to determine cell status
+  bool enable_slope_filter_;    // Enable slope-based hazard detection
+  int slope_window_size_;       // Neighborhood window (3 or 5 cells)
+  double slope_angle_limit_deg_;  // Maximum allowed slope angle for traversable ground
   std::string map_frame_;
   std::string pointcloud_topic_;
   std::string output_directory_;
@@ -94,6 +99,7 @@ private:
   // Grid data
   std::vector<std::vector<float>> cell_heights_;  // All heights per cell
   std::vector<float> ground_elevation_;           // Estimated ground per cell
+  std::vector<uint8_t> slope_hazard_cells_;       // Flag per cell for slope hazards
   nav_msgs::msg::OccupancyGrid occupancy_grid_;   // Final occupancy grid
 
   // State

@@ -6,4 +6,4 @@ build/
 install
 log
 
-pcd
+pcd*.pcd
