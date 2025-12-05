@@ -1,0 +1,13 @@
+[workspace]
+authors = ["Nyanziba <126231924+Nyanziba@users.noreply.github.com>"]
+channels = ["robostack-staging", "conda-forge"]
+name = "cub_humble"
+platforms = ["osx-arm64"]
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+ros-humble-desktop = ">=0.10.0,<0.11"
+colcon-common-extensions = ">=0.3.0,<0.4"
+ros-humble-pcl-ros = ">=2.4.5,<3"
