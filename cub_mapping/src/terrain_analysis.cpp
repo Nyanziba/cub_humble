@@ -11,10 +11,12 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <filesystem>
 #include <iomanip>
 #include <sstream>
 #include <sys/stat.h>
 
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <opencv2/opencv.hpp>
 #include <pcl/common/common.h>
 
@@ -80,9 +82,13 @@ void TerrainAnalysis::loadParameters()
   quantile_z_ = this->declare_parameter<double>("quantile_z", 0.25);
   min_points_per_cell_ = this->declare_parameter<int>("min_points_per_cell", 3);
   map_frame_ = this->declare_parameter<std::string>("map_frame", "map");
-  pointcloud_topic_ = this->declare_parameter<std::string>("pointcloud_topic", "/cloud_pcd");
-  output_directory_ = this->declare_parameter<std::string>("output_directory", "/tmp/terrain_maps");
+  pointcloud_topic_ = this->declare_parameter<std::string>("pointcloud_topic", "/cloud_pcd_mapping");
+  output_directory_ = this->declare_parameter<std::string>("output_directory", "maps");
+  output_directory_ = resolveOutputDirectory(output_directory_);
   auto_generate_ = this->declare_parameter<bool>("auto_generate", true);
+
+  RCLCPP_INFO(
+    this->get_logger(), "  Terrain map output directory: %s", output_directory_.c_str());
 }
 
 void TerrainAnalysis::pointCloudCallback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr cloud)
@@ -423,6 +429,74 @@ bool TerrainAnalysis::saveMapToFile(const std::string & filename)
 
   RCLCPP_INFO(this->get_logger(), "Map saved to %s", filename.c_str());
   return true;
+}
+
+std::string TerrainAnalysis::resolveOutputDirectory(const std::string & configured_path) const
+{
+  namespace fs = std::filesystem;
+
+  std::string expanded = expandUserPath(configured_path);
+  fs::path package_dir(packageShareDirectory());
+  fs::path default_dir(defaultMapsDirectory());
+  fs::path resolved_path;
+
+  if (expanded.empty()) {
+    resolved_path = default_dir;
+  } else {
+    fs::path candidate(expanded);
+    if (candidate.is_absolute()) {
+      resolved_path = candidate;
+    } else {
+      resolved_path = package_dir / candidate;
+    }
+  }
+
+  return resolved_path.lexically_normal().string();
+}
+
+std::string TerrainAnalysis::expandUserPath(const std::string & path) const
+{
+  if (path.empty() || path[0] != '~') {
+    return path;
+  }
+
+  // Only support "~" or "~/" expansion
+  if (path.size() > 1 && path[1] != '/') {
+    return path;
+  }
+
+  const char * home = std::getenv("HOME");
+  if (home == nullptr) {
+    return path;
+  }
+
+  if (path.size() == 1) {
+    return std::string(home);
+  }
+
+  return std::string(home) + path.substr(1);
+}
+
+std::string TerrainAnalysis::defaultMapsDirectory() const
+{
+  namespace fs = std::filesystem;
+
+  return (fs::path(packageShareDirectory()) / "maps").lexically_normal().string();
+}
+
+std::string TerrainAnalysis::packageShareDirectory() const
+{
+  namespace fs = std::filesystem;
+
+  try {
+    auto share_dir = ament_index_cpp::get_package_share_directory("cub_mapping");
+    return fs::path(share_dir).lexically_normal().string();
+  } catch (const std::exception & ex) {
+    RCLCPP_WARN(
+      this->get_logger(),
+      "Failed to resolve cub_mapping share directory for map output: %s", ex.what());
+    return fs::current_path().lexically_normal().string();
+  }
 }
 
 int TerrainAnalysis::getGridIndex(int grid_x, int grid_y) const
