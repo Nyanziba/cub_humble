@@ -24,6 +24,7 @@
 #include <pcl_conversions/pcl_conversions.h>
 
 #include "cub_mapping/srv/add_region.hpp"
+#include "cub_mapping/srv/load_map.hpp"
 
 namespace cub_mapping
 {
@@ -51,6 +52,10 @@ private:
     const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
     std::shared_ptr<std_srvs::srv::Trigger::Response> response);
 
+  void loadMapCallback(
+    const std::shared_ptr<cub_mapping::srv::LoadMap::Request> request,
+    std::shared_ptr<cub_mapping::srv::LoadMap::Response> response);
+
   void clearMapCallback(
     const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
     std::shared_ptr<std_srvs::srv::Trigger::Response> response);
@@ -58,6 +63,7 @@ private:
   // Topic callbacks
   void pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void sliceHeightCallback(const std_msgs::msg::Float64::SharedPtr msg);
+  void externalMapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg);
 
   // Processing functions
   int processRegion(
@@ -76,13 +82,23 @@ private:
     double width, double height_range, int region_id);
 
   bool saveMapToFile(const std::string & filename);
+  bool loadMapFromYaml(
+    const std::string & yaml_filepath,
+    nav_msgs::msg::OccupancyGrid & out_grid,
+    std::string & error_message);
+  std::string resolveFilePath(
+    const std::string & path,
+    const std::string & yaml_filepath) const;
+  void applyLoadedMap(const nav_msgs::msg::OccupancyGrid & map_msg);
 
   // ROS2 communication
   rclcpp::Service<cub_mapping::srv::AddRegion>::SharedPtr add_region_service_;
+  rclcpp::Service<cub_mapping::srv::LoadMap>::SharedPtr load_map_service_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr save_map_service_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr clear_map_service_;
 
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr pointcloud_sub_;
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr external_map_sub_;
 
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr map_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr region_marker_pub_;
@@ -110,6 +126,7 @@ private:
   double publish_rate_;        // Map publish rate (Hz)
   double slice_height_;        // Current height of map_slice frame (m)
   double tf_publish_rate_;     // TF broadcast rate (Hz)
+  std::string external_map_topic_;  // Topic to import nav2_map_server output
 
   // State
   bool map_initialized_;

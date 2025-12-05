@@ -61,6 +61,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/RenameGroup.srv"
   "srv/SetRequireInput.srv"
   "srv/LoadWaypoints.srv"
+  "srv/LoadMap.srv"
   "srv/GetGroupList.srv"
   DEPENDENCIES
     std_msgs
@@ -140,6 +141,7 @@ ament_target_dependencies(map_converter_node
 target_link_libraries(map_converter_node
   ${PCL_LIBRARIES}
   ${OpenCV_LIBS}
+  yaml-cpp
   "${cpp_typesupport_target}"
   Python3::Python
 )

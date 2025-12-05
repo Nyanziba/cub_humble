@@ -1,0 +1,10 @@
+# Load an occupancy grid map from a Nav2-compatible YAML/PGM pair
+
+string yaml_filepath         # Absolute or relative path to the YAML metadata file
+---
+bool success                 # True if the map was loaded successfully
+string message               # Human-readable status message
+uint32 width                 # Map width in cells (0 if load failed)
+uint32 height                # Map height in cells (0 if load failed)
+float32 resolution           # Resolution in meters/cell (0 if load failed)
+string frame_id              # Frame id associated with the loaded map data

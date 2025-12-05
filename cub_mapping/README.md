@@ -263,6 +263,9 @@ map_converter_node:
 
     # TFブロードキャスト周期（Hz）
     tf_publish_rate: 10.0
+
+    # nav2_map_server 等から /map を購読してローカル OccupancyGrid に反映する場合のトピック
+    external_map_topic: ""
 ```
 
 ## サービスインターフェース
@@ -307,6 +310,14 @@ int32 points_processed  # 処理した点の数
     ros2 service call /clear_map std_srvs/srv/Trigger"
   ```
 
+- **`/load_map`** (`cub_mapping/srv/LoadMap`)
+  - nav2互換のYAML/PGMペアを読み込み、`occupancy_grid_`を置き換え
+  - YAMLパスは絶対パスまたはノードからの相対パスを指定
+
+  ```bash
+  ros2 service call /load_map cub_mapping/srv/LoadMap "{yaml_filepath: /home/cub/maps/map.yaml}"
+  ```
+
 ## パブリッシュされるトピック
 
 ### map_converter_node
@@ -319,6 +330,20 @@ int32 points_processed  # 処理した点の数
 - **`/region_markers`** (`visualization_msgs/msg/Marker`)
   - RViz2で処理済み領域を可視化するマーカー
   - フレームID: `map`
+
+## 既存PGM/YAMLマップの取り込み
+
+PointCloudTo2Dで生成したマップとは別に、過去に保存したYAML/PGMや外部の地図を取り込みたい場合は次の2通りの方法を選べます。
+
+1. **`/load_map` サービスを直接呼び出す**  
+   `ros2 service call /load_map cub_mapping/srv/LoadMap "{yaml_filepath: /path/to/map.yaml}"`  
+   成功すると `occupancy_grid` が即座に差し替わり、Heightスライス機能や `/save_map` もそのまま利用できます。
+
+2. **nav2_map_server からの `/map` をブリッジする**  
+   Launchなどで `nav2_map_server` を起動し `external_map_topic:=/map` を設定して `map_converter_node` を立ち上げると、Latched配信される `/map` を検出して自動的に `occupancy_grid` を更新します。  
+   既存の Nav2 スタックと地図を共有したい場合はこちらが便利です。
+
+どちらの方法でも `map_slice` フレームに再投影されるため、RViz 側の設定を変える必要はありません。
 
 ## 購読されるトピック
 

@@ -18,7 +18,7 @@ map_converter_node:
     pointcloud_topic: "/cloud_pcd_mapping"
 
     # Directory to save generated maps
-    output_directory: "~/hobby/maps"
+    output_directory: "/Users/nyanziba/hobby/maps"
 
     # Rate at which to publish the occupancy grid (Hz)
     publish_rate: 1.0
@@ -28,3 +28,6 @@ map_converter_node:
 
     # TF broadcast rate (Hz)
     tf_publish_rate: 10.0
+
+    # Optional: subscribe to an external occupancy grid topic (e.g., /map from nav2_map_server)
+    external_map_topic: ""

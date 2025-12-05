@@ -5,15 +5,22 @@
 
 #include "cub_mapping/map_converter_node.hpp"
 
+#include <algorithm>
 #include <fstream>
+#include <vector>
 #include <iomanip>
 #include <cmath>
 #include <ctime>
+#include <cstdlib>
+#include <cctype>
+#include <filesystem>
 #include <sys/stat.h>
 
 #include <opencv2/opencv.hpp>
 #include <pcl/filters/crop_box.h>
 #include <pcl/common/common.h>
+#include <yaml-cpp/yaml.h>
+#include <tf2/LinearMath/Quaternion.h>
 
 namespace cub_mapping
 {
@@ -37,6 +44,7 @@ MapConverterNode::MapConverterNode()
   this->declare_parameter("publish_rate", 1.0);
   this->declare_parameter("slice_height", 0.0);
   this->declare_parameter("tf_publish_rate", 10.0);
+  this->declare_parameter("external_map_topic", "");
 
   // Get parameters
   resolution_ = this->get_parameter("resolution").as_double();
@@ -50,6 +58,7 @@ MapConverterNode::MapConverterNode()
   publish_rate_ = this->get_parameter("publish_rate").as_double();
   slice_height_ = this->get_parameter("slice_height").as_double();
   tf_publish_rate_ = this->get_parameter("tf_publish_rate").as_double();
+  external_map_topic_ = this->get_parameter("external_map_topic").as_string();
 
   // Note: occupancy grid will be initialized when first point cloud is received
 
@@ -72,6 +81,11 @@ MapConverterNode::MapConverterNode()
     std::bind(&MapConverterNode::clearMapCallback, this,
               std::placeholders::_1, std::placeholders::_2));
 
+  load_map_service_ = this->create_service<cub_mapping::srv::LoadMap>(
+    "load_map",
+    std::bind(&MapConverterNode::loadMapCallback, this,
+              std::placeholders::_1, std::placeholders::_2));
+
   // Create subscriptions
   pointcloud_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(
     pointcloud_topic_, 10,
@@ -80,6 +94,20 @@ MapConverterNode::MapConverterNode()
   slice_height_sub_ = this->create_subscription<std_msgs::msg::Float64>(
     "map_slice_height", 10,
     std::bind(&MapConverterNode::sliceHeightCallback, this, std::placeholders::_1));
+
+  if (!external_map_topic_.empty()) {
+    auto qos = rclcpp::QoS(rclcpp::KeepLast(1));
+    qos.transient_local();
+    qos.reliable();
+    external_map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
+      external_map_topic_,
+      qos,
+      std::bind(&MapConverterNode::externalMapCallback, this, std::placeholders::_1));
+    RCLCPP_INFO(
+      this->get_logger(),
+      "Listening for external occupancy grids on topic: %s",
+      external_map_topic_.c_str());
+  }
 
   // Create publishers
   map_pub_ = this->create_publisher<nav_msgs::msg::OccupancyGrid>(
@@ -184,6 +212,61 @@ void MapConverterNode::sliceHeightCallback(const std_msgs::msg::Float64::SharedP
 {
   slice_height_ = msg->data;
   RCLCPP_DEBUG(this->get_logger(), "Slice height updated to: %.2f m", slice_height_);
+}
+
+void MapConverterNode::externalMapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
+{
+  if (!msg) {
+    return;
+  }
+
+  RCLCPP_INFO(
+    this->get_logger(),
+    "Received external occupancy grid (%u x %u @ %.3f m). Updating local map buffer.",
+    msg->info.width, msg->info.height, msg->info.resolution);
+
+  applyLoadedMap(*msg);
+}
+
+void MapConverterNode::loadMapCallback(
+  const std::shared_ptr<cub_mapping::srv::LoadMap::Request> request,
+  std::shared_ptr<cub_mapping::srv::LoadMap::Response> response)
+{
+  if (!request) {
+    response->success = false;
+    response->message = "Invalid request";
+    response->width = 0;
+    response->height = 0;
+    response->resolution = 0.0;
+    response->frame_id = "";
+    return;
+  }
+
+  nav_msgs::msg::OccupancyGrid loaded_map;
+  std::string error_message;
+  if (!loadMapFromYaml(request->yaml_filepath, loaded_map, error_message)) {
+    response->success = false;
+    response->message = error_message;
+    response->width = 0;
+    response->height = 0;
+    response->resolution = 0.0;
+    response->frame_id = "";
+    return;
+  }
+
+  applyLoadedMap(loaded_map);
+
+  response->success = true;
+  response->message = "Map loaded from " + request->yaml_filepath;
+  response->width = loaded_map.info.width;
+  response->height = loaded_map.info.height;
+  response->resolution = static_cast<float>(loaded_map.info.resolution);
+  response->frame_id = map_frame_;
+
+  RCLCPP_INFO(
+    this->get_logger(),
+    "Successfully loaded map from YAML: %s",
+    request->yaml_filepath.c_str());
 }
 
 void MapConverterNode::addRegionCallback(
@@ -307,6 +390,222 @@ void MapConverterNode::updateOccupancyGrid(
       occupancy_grid_.data[index] = 100;
     }
   }
+}
+
+bool MapConverterNode::loadMapFromYaml(
+  const std::string & yaml_filepath,
+  nav_msgs::msg::OccupancyGrid & out_grid,
+  std::string & error_message)
+{
+  if (yaml_filepath.empty()) {
+    error_message = "YAML filepath is empty";
+    return false;
+  }
+
+  YAML::Node config;
+  try {
+    config = YAML::LoadFile(yaml_filepath);
+  } catch (const YAML::Exception & e) {
+    error_message = std::string("Failed to parse YAML: ") + e.what();
+    return false;
+  }
+
+  if (!config["image"]) {
+    error_message = "YAML file is missing 'image' entry";
+    return false;
+  }
+
+  std::string image_path = resolveFilePath(config["image"].as<std::string>(), yaml_filepath);
+  double resolution = config["resolution"] ? config["resolution"].as<double>() : resolution_;
+
+  if (!config["origin"] || config["origin"].size() < 3) {
+    error_message = "YAML file must contain origin with 3 values";
+    return false;
+  }
+
+  auto origin = config["origin"];
+  double origin_x = origin[0].as<double>();
+  double origin_y = origin[1].as<double>();
+  double origin_yaw = origin[2].as<double>();
+
+  double free_thresh = config["free_thresh"] ? config["free_thresh"].as<double>() : 0.196;
+  double occupied_thresh = config["occupied_thresh"] ? config["occupied_thresh"].as<double>() : 0.65;
+
+  if (occupied_thresh <= free_thresh) {
+    error_message = "occupied_thresh must be greater than free_thresh";
+    return false;
+  }
+
+  bool negate = false;
+  if (config["negate"]) {
+    try {
+      negate = config["negate"].as<bool>();
+    } catch (const YAML::Exception &) {
+      negate = config["negate"].as<int>() != 0;
+    }
+  }
+
+  std::string mode = "trinary";
+  if (config["mode"]) {
+    mode = config["mode"].as<std::string>();
+  }
+  std::transform(
+    mode.begin(), mode.end(), mode.begin(),
+    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+  cv::Mat image = cv::imread(image_path, cv::IMREAD_UNCHANGED);
+  if (image.empty()) {
+    error_message = "Failed to load image: " + image_path;
+    return false;
+  }
+
+  cv::Mat gray;
+  cv::Mat alpha_channel;
+  if (image.channels() == 1) {
+    gray = image.clone();
+  } else if (image.channels() == 3) {
+    cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+  } else if (image.channels() == 4) {
+    std::vector<cv::Mat> channels;
+    cv::split(image, channels);
+    alpha_channel = channels[3];
+    cv::cvtColor(image, gray, cv::COLOR_BGRA2GRAY);
+  } else {
+    image.convertTo(gray, CV_8U);
+  }
+
+  if (gray.type() != CV_8UC1) {
+    cv::Mat converted;
+    gray.convertTo(converted, CV_8UC1);
+    gray = converted;
+  }
+
+  out_grid.info.width = gray.cols;
+  out_grid.info.height = gray.rows;
+  out_grid.info.resolution = resolution;
+  out_grid.info.origin.position.x = origin_x;
+  out_grid.info.origin.position.y = origin_y;
+  out_grid.info.origin.position.z = 0.0;
+
+  tf2::Quaternion q;
+  q.setRPY(0.0, 0.0, origin_yaw);
+  out_grid.info.origin.orientation.x = q.x();
+  out_grid.info.origin.orientation.y = q.y();
+  out_grid.info.origin.orientation.z = q.z();
+  out_grid.info.origin.orientation.w = q.w();
+
+  out_grid.data.resize(out_grid.info.width * out_grid.info.height);
+
+  const bool scale_mode = mode == "scale";
+  const bool raw_mode = mode == "raw";
+  const bool trinary_mode = !scale_mode && !raw_mode;
+
+  for (int y = 0; y < gray.rows; ++y) {
+    for (int x = 0; x < gray.cols; ++x) {
+      uint8_t pixel = gray.at<uint8_t>(y, x);
+      double shade = static_cast<double>(pixel) / 255.0;
+      double occ_value = negate ? shade : 1.0 - shade;
+      int8_t cell_value = -1;
+
+      bool transparent_pixel = false;
+      if (!alpha_channel.empty()) {
+        uint8_t alpha = alpha_channel.at<uint8_t>(y, x);
+        transparent_pixel = (alpha < 255);
+      }
+
+      if (raw_mode) {
+        cell_value = static_cast<int8_t>(std::round(shade * 255.0));
+        if (cell_value < 0 || cell_value > 100) {
+          cell_value = -1;
+        }
+      } else if (scale_mode) {
+        if (transparent_pixel) {
+          cell_value = -1;
+        } else if (occ_value > occupied_thresh) {
+          cell_value = 100;
+        } else if (occ_value < free_thresh) {
+          cell_value = 0;
+        } else {
+          double ratio = (occ_value - free_thresh) / (occupied_thresh - free_thresh);
+          ratio = std::clamp(ratio, 0.0, 1.0);
+          cell_value = static_cast<int8_t>(std::rint(ratio * 100.0));
+        }
+      } else if (trinary_mode) {
+        if (occ_value > occupied_thresh) {
+          cell_value = 100;
+        } else if (occ_value < free_thresh) {
+          cell_value = 0;
+        } else {
+          cell_value = -1;
+        }
+      }
+
+      size_t index =
+        static_cast<size_t>(out_grid.info.width) * (out_grid.info.height - y - 1) + x;
+      out_grid.data[index] = cell_value;
+    }
+  }
+
+  auto now = this->now();
+  out_grid.header.frame_id = map_frame_;
+  out_grid.header.stamp = now;
+  out_grid.info.map_load_time = now;
+
+  return true;
+}
+
+std::string MapConverterNode::resolveFilePath(
+  const std::string & path,
+  const std::string & yaml_filepath) const
+{
+  if (path.empty()) {
+    return path;
+  }
+
+  std::string expanded = path;
+  if (expanded[0] == '~') {
+    const char * home = std::getenv("HOME");
+    if (home != nullptr) {
+      expanded = std::string(home) + expanded.substr(1);
+    }
+  }
+
+  std::filesystem::path fs_path(expanded);
+  if (fs_path.is_absolute()) {
+    return fs_path.lexically_normal().string();
+  }
+
+  std::filesystem::path base_dir = std::filesystem::path(yaml_filepath).parent_path();
+  if (base_dir.empty()) {
+    base_dir = ".";
+  }
+  fs_path = (base_dir / fs_path).lexically_normal();
+  return fs_path.string();
+}
+
+void MapConverterNode::applyLoadedMap(const nav_msgs::msg::OccupancyGrid & map_msg)
+{
+  nav_msgs::msg::OccupancyGrid updated = map_msg;
+
+  if (!map_msg.header.frame_id.empty()) {
+    map_frame_ = map_msg.header.frame_id;
+  }
+
+  auto stamp = this->now();
+  updated.header.frame_id = "map_slice";
+  updated.header.stamp = stamp;
+  updated.info.map_load_time = stamp;
+
+  occupancy_grid_ = updated;
+
+  resolution_ = occupancy_grid_.info.resolution;
+  map_width_ = occupancy_grid_.info.width * resolution_;
+  map_height_ = occupancy_grid_.info.height * resolution_;
+  origin_x_ = occupancy_grid_.info.origin.position.x;
+  origin_y_ = occupancy_grid_.info.origin.position.y;
+
+  map_initialized_ = true;
+  region_counter_ = 0;
 }
 
 void MapConverterNode::publishMap()
